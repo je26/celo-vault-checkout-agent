@@ -7,6 +7,8 @@ Built for the Celo **Agents Open for Business** hackathon (Nov 20 – Dec 7, 202
 - **Live demo (Celo mainnet):** https://vault.sanjayapurba.com (also at https://celo-agent-vault.vercel.app; sandbox/test-USDC mode available in-app)
 - **Demo video (103 s, mainnet):** https://www.youtube.com/watch?v=1Uc4fas4AwE
 - **Project page:** https://www.loops.house/explore-projects/vault-checkout-agent-9e6e1
+- **ERC-8004 agent (Celo mainnet):** Agent ID **10093**, registry tx [`0x3eafbed0…1cf1`](https://celoscan.io/tx/0x3eafbed0f0b4a55088b5273ef1853bd6907ce3a175a5e40027e144eb01db1cf1) (details in [Agent identity](#2-agent-identity))
+- **Health check for agents:** `GET https://vault.sanjayapurba.com/api/health`
 
 ## What it does
 
@@ -88,6 +90,30 @@ USDC → USDT → IDRX through Textile FX (no direct USDC–IDRX pair). Daily ca
 ### 7. Self Agent ID track
 Testnet is done: agentId **96** on Celo Sepolia. Mainnet registration is waiting for a passport, because the mainnet registry does not accept an Indonesian KTP. Until then, the agent's mainnet identity is ERC-8004 #10093.
 
+## Public endpoints (for agents)
+
+Base URL: `https://vault.sanjayapurba.com` (same app at `https://celo-agent-vault.vercel.app`). All responses are JSON. The page at `/` is the human UI.
+
+| Method | Path | What it returns |
+|---|---|---|
+| GET | `/api/health` | Liveness check. Answers instantly, no RPC or keys involved |
+| GET | `/api/agent` | Agent card: ERC-8004 identity, wallet, caps, endpoint list |
+| GET | `/api/catalog` | Approved services with price and per-call cap |
+| GET | `/api/ledger` | Last 50 payments and spend today |
+| GET | `/api/wallet` | Agent wallet address and balances |
+| POST | `/api/quote` | Price check for a service call |
+| POST | `/api/run` | Pays over x402 and runs the call, within caps |
+| GET | `/api/corridor-rate?from=USDC&to=IDRX&amount=1` | Corridor quote via Textile FX |
+
+Quick check:
+
+```bash
+curl -s https://vault.sanjayapurba.com/api/health
+curl -s https://vault.sanjayapurba.com/api/agent
+```
+
+Serverless cold starts can take a few seconds on the first request; `/api/health` is the fastest probe.
+
 ## Run it
 
 Requires Node.js 22+ and the `buy` CLI.
@@ -116,7 +142,7 @@ npm ci
 npm test
 ```
 
-Tests never touch the real ledger, the network, real keys, or mainnet. The `buy` CLI is replaced by a fake (`test/fake-buy.mjs`, via `BUY_BIN`), HTTP calls are mocked, and the ledger uses a temporary file that is deleted afterwards. Mainnet paths are not tested: they need real keys and real money. `test-mainnet-direct.mjs` is a manual mainnet script, not part of the test suite.
+13 tests, including `/api/health`, the agent card, and a check that the real `buy` CLI still loads after dependency upgrades. Tests never touch the real ledger, the network, real keys, or mainnet. The `buy` CLI is replaced by a fake (`test/fake-buy.mjs`, via `BUY_BIN`), HTTP calls are mocked, and the ledger uses a temporary file that is deleted afterwards. Mainnet paths are not tested: they need real keys and real money. `test-mainnet-direct.mjs` is a manual mainnet script, not part of the test suite.
 
 ## Stack
 
@@ -128,6 +154,7 @@ Node.js 22+, `@celo/buy`, `@x402/core`, `@x402/evm`, `@x402/fetch`, `@vercel/kv`
 - Corridor leg 2 once failed with `TRANSFER_FROM_FAILED` because of a stale allowance read. It now re-reads the allowance, retries with a fresh quote, and offers a "Retry step 2" button. Two live runs passed after the fix.
 - X (Twitter) post search was removed from the allowlist because the provider route returned HTTP 502.
 - Self Agent ID is testnet only (see Step 7).
+- `npm audit --omit=dev` still lists `cross-spawn@7.0.6` (critical) through `@celo/buy`. Both advisories affect only Windows batch-file spawning; this app runs on Linux (Vercel), so they do not apply here. No patched 7.x exists, and forcing `cross-spawn@8` breaks `@celo/buy` (its default import), which a test now guards against. The `ws` advisory is fixed (viem 2.58.10 + `ws@8.23.1` override).
 - Mainnet endpoints (`/api/run`, `/api/corridor-convert`) are public and unauthenticated by design for this demo. Spending is bounded by per-call caps, a $0.50/day cap for data services and a $100/day cap for corridors. Corridor swaps are signed by the agent wallet, which is the taker of each swap.
 - Daily caps are checked per request and are not atomic, so concurrent requests can slightly exceed them.
 - A later corridor leg (leg > 0) sells the on-chain balance of the intermediate token rather than the requested amount; the output stays in the agent wallet.

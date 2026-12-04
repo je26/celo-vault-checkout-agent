@@ -270,3 +270,32 @@ test('unknown route returns 404', async (t) => {
   assert.equal(r.status, 404);
   assert.equal(r.json.error, 'not found');
 });
+
+test('health endpoint answers fast without network or keys', async (t) => {
+  let fetched = false;
+  globalThis.fetch = async () => { fetched = true; throw new Error('no network in health'); };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const r = await call('GET', '/api/health');
+  assert.equal(r.status, 200);
+  assert.equal(r.json.ok, true);
+  assert.equal(r.json.erc8004AgentId, 10093);
+  assert.equal(fetched, false);
+});
+
+test('agent card lists ERC-8004 identity and public endpoints', async () => {
+  const r = await call('GET', '/.well-known/agent-card.json');
+  assert.equal(r.status, 200);
+  assert.equal(r.json.identity.erc8004.agentId, 10093);
+  assert.match(r.json.identity.erc8004.registrationTx, /^0x[0-9a-f]{64}$/);
+  assert.ok(r.json.endpoints.some((e) => e.path === '/api/health'));
+});
+
+// Guards against dependency upgrades that break the real buy CLI
+// (e.g. forcing cross-spawn@8 breaks its default import).
+test('real buy CLI loads (--help)', async () => {
+  const { execFile } = await import('node:child_process');
+  const bin = path.join(REPO_ROOT, 'node_modules', '.bin', 'buy');
+  const out = await new Promise((resolve, reject) =>
+    execFile(bin, ['--help'], { timeout: 20000 }, (err, stdout, stderr) => (err ? reject(new Error(stderr || err.message)) : resolve(stdout))));
+  assert.match(out, /Usage: buy/);
+});
