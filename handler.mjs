@@ -625,34 +625,6 @@ export async function handleRequest(req, res) {
     return;
   }
 
-  // Fast liveness check for agents and reviewers: no RPC, no buy CLI, no KV.
-  if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, service: 'vault-checkout-agent', network: NETWORK, erc8004AgentId: 10093, time: new Date().toISOString() });
-  }
-
-  // Machine-readable description of this agent and its public endpoints.
-  if (req.method === 'GET' && (url.pathname === '/.well-known/agent-card.json' || url.pathname === '/api/agent')) {
-    return sendJson(res, 200, {
-      name: 'Vault Checkout Agent',
-      description: 'Buys data services on Celo and pays per call in USDC over x402, inside Agent Vault spending rules (allowlist, per-call cap, daily cap).',
-      network: NETWORK,
-      identity: {
-        erc8004: { chain: 'celo', agentId: 10093, registry: '0x8004A169FB4a3325136EB29fA0ceB6D2e539a432', registrationTx: '0x3eafbed0f0b4a55088b5273ef1853bd6907ce3a175a5e40027e144eb01db1cf1' },
-        agentWallet: '0x0D89830F241383535c3708b6c521F09Ee7cddb1e',
-      },
-      dailyCapUsd: DAILY_CAP_USD,
-      endpoints: [
-        { method: 'GET', path: '/api/health', description: 'Liveness check' },
-        { method: 'GET', path: '/api/catalog', description: 'Approved services with prices and per-call caps' },
-        { method: 'GET', path: '/api/ledger', description: 'Recent payments and spend today' },
-        { method: 'GET', path: '/api/wallet', description: 'Agent wallet address and balances' },
-        { method: 'POST', path: '/api/quote', description: 'Price check for a service call' },
-        { method: 'POST', path: '/api/run', description: 'Pay over x402 and run the call (within caps)' },
-        { method: 'GET', path: '/api/corridor-rate', description: 'Stablecoin corridor quote (Textile FX)' },
-      ],
-    });
-  }
-
   if (req.method === 'GET' && url.pathname === '/api/wallet') {
     if (!SANDBOX) {
       const addr = mainnetWalletAddress();

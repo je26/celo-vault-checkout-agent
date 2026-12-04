@@ -1,6 +1,6 @@
 // Vault Checkout Agent — local dev server (thin wrapper around handler.mjs).
 import http from 'node:http';
-import { handleRequest, NETWORK } from './handler.mjs';
+import { handleAll as handleRequest, NETWORK } from './public-routes.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 

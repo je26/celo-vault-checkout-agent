@@ -1,4 +1,4 @@
 // Vercel serverless entrypoint: same handler as the local dev server.
-import { handleRequest } from '../handler.mjs';
+import { handleAll } from '../public-routes.mjs';
 
-export default handleRequest;
+export default handleAll;

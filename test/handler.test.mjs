@@ -48,7 +48,8 @@ if (fs.existsSync(TMP_LEDGER)) {
   fs.unlinkSync(TMP_LEDGER);
 }
 
-const { handleRequest, NETWORK, ATTRIBUTION_TAG } = await import('../handler.mjs');
+const { NETWORK, ATTRIBUTION_TAG } = await import('../handler.mjs');
+const { handleAll: handleRequest } = await import('../public-routes.mjs');
 
 const originalFetch = globalThis.fetch;
 
