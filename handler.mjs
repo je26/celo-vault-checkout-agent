@@ -169,8 +169,10 @@ async function spentTodayUsd() {
   // number, or the ledger reads "Spent today $21 of $0.5 cap".
   const today = new Date().toISOString().slice(0, 10);
   return (await ledgerEntries())
-    .filter((e) => e.status === 'settled' && e.ts.startsWith(today) && e.kind !== 'corridor')
-    .reduce((s, e) => s + Number(e.priceUsd || 0), 0);
+    .filter((e) => e.ts && e.ts.startsWith(today) && e.kind !== 'corridor' && e.status !== 'failed')
+    // Settled calls count at their real price. Ambiguous/unknown calls may
+    // still have been paid, so they count at their cap (fail safe).
+    .reduce((s, e) => s + Number(e.status === 'settled' ? (e.priceUsd || 0) : (e.maxUsd || 0)), 0);
 }
 
 function appendLedger(entry) {
@@ -235,9 +237,28 @@ async function runBuy(args) {
 // delegation, which returns invalid (0xffffffff). So the session key pays;
 // the burn wallet remains the agent wallet and Altana session owner.
 // Returns { ok, out } shaped like runBuy.
-let mainnetFetch = null;
-function getMainnetFetch() {
-  if (mainnetFetch) return mainnetFetch;
+// Per-call cap for mainnet x402: the library's default spend control only
+// caps a payment at $1, so the agent's own per-call cap (maxUsd, e.g.
+// $0.01) must be enforced here. The policy drops every payment option
+// that is not USDC/USDT on Celo or costs more than the cap; if nothing is
+// left, no payment is signed (fail closed).
+const MAINNET_PAY_ASSETS = new Set([
+  '0xcebA9300f2b948710d2653dD7B07f33A8B32118C'.toLowerCase(), // USDC (6 decimals)
+  '0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e'.toLowerCase(), // USDT (6 decimals)
+]);
+export function capPolicy(maxUsd) {
+  const maxAtomic = BigInt(Math.round(maxUsd * 1e6));
+  return (_version, reqs) => (reqs || []).filter((r) => {
+    const raw = r && (r.amount ?? r.maxAmountRequired);
+    if (raw == null || !/^\d+$/.test(String(raw))) return false;
+    if (!MAINNET_PAY_ASSETS.has(String(r.asset || '').toLowerCase())) return false;
+    return BigInt(raw) <= maxAtomic;
+  });
+}
+
+const mainnetFetchByCap = new Map();
+function getMainnetFetch(maxUsd) {
+  if (mainnetFetchByCap.has(maxUsd)) return mainnetFetchByCap.get(maxUsd);
   const key = process.env.VAULT_SESSION_KEY || process.env.VAULT_BURNER_KEY;
   if (!key || !/^0x[0-9a-fA-F]{64}$/.test(key)) {
     throw new Error('VAULT_SESSION_KEY or VAULT_BURNER_KEY env var missing or malformed.');
@@ -245,13 +266,15 @@ function getMainnetFetch() {
   const account = privateKeyToAccount(key);
   const client = new x402Client();
   registerExactEvmScheme(client, { signer: account });
-  mainnetFetch = wrapFetchWithPayment(fetch, client);
-  return mainnetFetch;
+  client.registerPolicy(capPolicy(maxUsd));
+  const f = wrapFetchWithPayment(fetch, client);
+  mainnetFetchByCap.set(maxUsd, f);
+  return f;
 }
 
-async function runMainnetDirect(url, bodyJson) {
+async function runMainnetDirect(url, bodyJson, maxUsd) {
   try {
-    const f = getMainnetFetch();
+    const f = getMainnetFetch(maxUsd);
     const res = await f(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -551,6 +574,14 @@ async function textileSwapLegOnce(pub, wallet, taker, from, to, sellAmountAtomic
   return { txHash: swapHash, buyAmount: q.quote.buyAmount, feeAmount: q.quote.feeAmount, rfqId: q.rfqId };
 }
 
+// Upper bound (atomic units) for selling an intermediate USD stablecoin in
+// a later leg: the conversion's USD value plus 5% slack. null = no bound.
+export function intermediateBound(token, usdValue) {
+  if (token !== 'USDT' && token !== 'USDC') return null;
+  if (!isFinite(usdValue) || usdValue <= 0) return 0n;
+  return BigInt(Math.floor(usdValue * 1.05 * 10 ** TEXTILE_DECIMALS[token]));
+}
+
 // Corridor path: direct if Textile has the pair, else via USDT.
 function corridorLegs(from, to) {
   if ((from === 'USDC' && to === 'IDRX') || (from === 'IDRX' && to === 'USDC')) {
@@ -604,6 +635,9 @@ function readBody(req) {
     req.on('error', reject);
   });
 }
+
+// Short-lived corridor rate cache (module scope so it survives requests).
+const rateCache = new Map();
 
 let catalogCache = null;
 let catalogAt = 0;
@@ -695,7 +729,7 @@ export async function handleRequest(req, res) {
     }
     let r;
     if (!SANDBOX) {
-      r = await runMainnetDirect(cap.url, JSON.stringify(body.body || {}));
+      r = await runMainnetDirect(cap.url, JSON.stringify(body.body || {}), cap.maxUsd);
     } else {
       await ensureBuySetup();
       r = await runBuy(buyArgs('curl', cap.url, JSON.stringify(body.body || {}), ['--max-amount', String(cap.maxUsd)]));
@@ -733,7 +767,6 @@ export async function handleRequest(req, res) {
 
   // Short-lived rate cache: the Textile preview is the slowest call, and
   // the rate barely moves within half a minute. Keyed by from/to/amount.
-  const rateCache = new Map();
   if (req.method === 'GET' && url.pathname === '/api/corridor-rate') {
     const from = (url.searchParams.get('from') || 'USDC').toUpperCase();
     const to = (url.searchParams.get('to') || 'IDRX').toUpperCase();
@@ -837,7 +870,7 @@ export async function handleRequest(req, res) {
       // hint is only used there.
       let sellAtomic = legIndex === 0
         ? BigInt(Math.round(amount * 10 ** TEXTILE_DECIMALS[from]))
-        : (body.sellAmountAtomic != null
+        : (body.sellAmountAtomic != null && /^\d+$/.test(String(body.sellAmountAtomic))
           ? BigInt(body.sellAmountAtomic)
           : BigInt(Math.round(amount * 10 ** TEXTILE_DECIMALS[from])));
       // For a later leg, the input is the previous leg's output. The quoted
@@ -873,8 +906,13 @@ export async function handleRequest(req, res) {
           // actually landed, and even 1 atomic unit short of takerPays
           // makes transferFrom revert as TRANSFER_FROM_FAILED, so never
           // request the full balance or the quoted estimate.
-          const cap = bal > 10n ? bal - 10n : 0n;
+          let cap = bal > 10n ? bal - 10n : 0n;
           if (cap <= 0n) return sendJson(res, 502, { error: `no ${lf} balance for the next leg`, leg: legIndex });
+          // Never sell more of the intermediate token than this conversion
+          // could have produced (USD value + 5%): a direct call with leg:1
+          // must not convert the wallet's whole USDT balance.
+          const bound = intermediateBound(lf, usdValue);
+          if (bound != null && cap > bound) cap = bound;
           sellAtomic = cap;
         }
       }
@@ -908,8 +946,10 @@ export async function handleRequest(req, res) {
               if (bal > 10n) break;
               await new Promise(r => setTimeout(r, 2000));
             }
-            const cap = bal > 10n ? bal - 10n : 0n;
+            let cap = bal > 10n ? bal - 10n : 0n;
             if (cap <= 0n) throw new Error(`no ${lf} balance for the next leg`);
+            const bound = intermediateBound(lf, usdValue);
+            if (bound != null && cap > bound) cap = bound;
             sellAtomic = cap;
           }
         }

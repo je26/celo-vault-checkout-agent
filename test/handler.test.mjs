@@ -300,3 +300,26 @@ test('real buy CLI loads (--help)', async () => {
     execFile(bin, ['--help'], { timeout: 20000 }, (err, stdout, stderr) => (err ? reject(new Error(stderr || err.message)) : resolve(stdout))));
   assert.match(out, /Usage: buy/);
 });
+
+test('mainnet x402 policy enforces the per-call cap and allowed assets', async () => {
+  const { capPolicy } = await import('../handler.mjs');
+  const USDC = '0xcebA9300f2b948710d2653dD7B07f33A8B32118C';
+  const p = capPolicy(0.01);
+  const reqs = [
+    { asset: USDC, amount: '5000' },            // $0.005 ok
+    { asset: USDC, amount: '10000' },           // $0.01 ok (equal to cap)
+    { asset: USDC, amount: '10001' },           // over cap
+    { asset: '0xdeadbeef00000000000000000000000000000000', amount: '1' }, // unknown asset
+    { asset: USDC, amount: 'abc' },             // malformed
+    { asset: USDC },                            // missing amount
+  ];
+  assert.deepEqual(p(2, reqs).map((r) => r.amount), ['5000', '10000']);
+  assert.deepEqual(p(2, [{ asset: USDC, amount: '23000' }]), []);
+});
+
+test('corridor later legs never sell more intermediate than the conversion is worth', async () => {
+  const { intermediateBound } = await import('../handler.mjs');
+  assert.equal(intermediateBound('USDT', 2), 2100000n);   // $2 + 5%
+  assert.equal(intermediateBound('IDRX', 2), null);
+  assert.equal(intermediateBound('USDT', NaN), 0n);
+});

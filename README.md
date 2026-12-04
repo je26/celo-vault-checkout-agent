@@ -142,7 +142,7 @@ npm ci
 npm test
 ```
 
-13 tests, including `/api/health`, the agent card, and a check that the real `buy` CLI still loads after dependency upgrades. Tests never touch the real ledger, the network, real keys, or mainnet. The `buy` CLI is replaced by a fake (`test/fake-buy.mjs`, via `BUY_BIN`), HTTP calls are mocked, and the ledger uses a temporary file that is deleted afterwards. Mainnet paths are not tested: they need real keys and real money. `test-mainnet-direct.mjs` is a manual mainnet script, not part of the test suite.
+15 tests, including the mainnet per-call payment cap, `/api/health`, the agent card, and a check that the real `buy` CLI still loads after dependency upgrades. Tests never touch the real ledger, the network, real keys, or mainnet. The `buy` CLI is replaced by a fake (`test/fake-buy.mjs`, via `BUY_BIN`), HTTP calls are mocked, and the ledger uses a temporary file that is deleted afterwards. Mainnet paths are not tested: they need real keys and real money. `test-mainnet-direct.mjs` is a manual mainnet script, not part of the test suite.
 
 ## Stack
 
@@ -156,8 +156,9 @@ Node.js 22+, `@celo/buy`, `@x402/core`, `@x402/evm`, `@x402/fetch`, `@vercel/kv`
 - Self Agent ID is testnet only (see Step 7).
 - `npm audit --omit=dev` still lists `cross-spawn@7.0.6` (critical) through `@celo/buy`. Both advisories affect only Windows batch-file spawning; this app runs on Linux (Vercel), so they do not apply here. No patched 7.x exists, and forcing `cross-spawn@8` breaks `@celo/buy` (its default import), which a test now guards against. The `ws` advisory is fixed (viem 2.58.10 + `ws@8.23.1` override).
 - Mainnet endpoints (`/api/run`, `/api/corridor-convert`) are public and unauthenticated by design for this demo. Spending is bounded by per-call caps, a $0.50/day cap for data services and a $100/day cap for corridors. Corridor swaps are signed by the agent wallet, which is the taker of each swap.
-- Daily caps are checked per request and are not atomic, so concurrent requests can slightly exceed them.
-- A later corridor leg (leg > 0) sells the on-chain balance of the intermediate token rather than the requested amount; the output stays in the agent wallet.
+- Daily caps are checked per request and are not atomic, so concurrent requests can slightly exceed them. Calls whose payment outcome is unknown count at their per-call cap, so an unclear result never frees up budget.
+- On mainnet the per-call cap is enforced inside the x402 client: any payment option above the cap, or in a token other than USDC/USDT on Celo, is dropped before signing (`capPolicy` in `handler.mjs`, covered by tests).
+- A later corridor leg (leg > 0) sells the on-chain balance of the intermediate token, capped at the conversion's USD value plus 5%, so a direct API call cannot convert the wallet's whole USDT balance.
 
 ## License
 
