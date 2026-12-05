@@ -75,6 +75,7 @@ Tx `0xa3a1cb4403cbc5d2d08c65f205e1c4d9c9b27fa8c052383b8415c60fa15a2c92` (block 8
 - **Mainnet x402 payments:**
   - Flight search DXB → SIN, 2026-12-06, 0.023 USDC: `0x349d20fc63b1364de24035433faf49b3fbd7f5f5376e215074f7063047d3e047`
   - Flight search DXB → MAD, 2026-12-15, 0.023 USDC: `0x2d8d5c50d7055d7e47e5c6ffc6f92b244570782a648779750d4e27d8319a1bd0`
+  - Live mainnet test after the payment-safety fixes (2026-12-05): YouTube search, 0.005 USDC, under the 0.01 per-call cap: [`0xd17d39a2…1e23`](https://celoscan.io/tx/0xd17d39a2ae16e30aa47b078bddda90c2e956162a50449600fe9ec3fe68df1e23)
 
 ### 5. Stablecoin Corridors track
 USDC → USDT → IDRX through Textile FX (no direct USDC–IDRX pair). Daily cap $100.
